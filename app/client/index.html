@@ -77,8 +77,9 @@
 
               <!-- File Upload Section -->
               <div id="drop-zone" class="drop-zone">
-                <p>Drag and drop .csv or .json files here</p>
-                <input type="file" id="file-input" accept=".csv,.json" style="display: none;">
+                <p>Drag and drop .csv, .json, or .jsonl files here</p>
+                <p class="drop-zone-hint">JSONL files (one JSON object per line) are supported with automatic schema detection</p>
+                <input type="file" id="file-input" accept=".csv,.json,.jsonl" style="display: none;">
                 <button id="browse-button" class="secondary-button">Browse Files</button>
               </div>
             </div>
