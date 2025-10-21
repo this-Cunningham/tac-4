@@ -243,6 +243,12 @@ h2 {
   color: var(--text-secondary);
 }
 
+.drop-zone-hint {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+  opacity: 0.8;
+}
+
 .tables-list {
   margin-top: 1rem;
 }

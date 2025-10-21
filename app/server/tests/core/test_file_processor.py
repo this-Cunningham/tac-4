@@ -6,7 +6,13 @@ import os
 import io
 from pathlib import Path
 from unittest.mock import patch
-from core.file_processor import convert_csv_to_sqlite, convert_json_to_sqlite
+from core.file_processor import (
+    convert_csv_to_sqlite,
+    convert_json_to_sqlite,
+    convert_jsonl_to_sqlite,
+    flatten_json_record,
+    discover_all_fields
+)
 
 
 @pytest.fixture
@@ -157,8 +163,227 @@ class TestFileProcessor:
         # Test with empty JSON array
         json_data = b'[]'
         table_name = "test_table"
-        
+
         with pytest.raises(Exception) as exc_info:
             convert_json_to_sqlite(json_data, table_name)
-        
+
         assert "JSON array is empty" in str(exc_info.value)
+
+
+class TestJSONLProcessor:
+
+    def test_flatten_json_record_simple(self):
+        # Test basic flattening with no nesting
+        record = {"id": 1, "name": "John", "age": 30}
+        result = flatten_json_record(record)
+
+        assert result == {"id": 1, "name": "John", "age": 30}
+
+    def test_flatten_json_record_nested(self):
+        # Test nested object flattening
+        record = {
+            "id": 1,
+            "user": {
+                "name": "John",
+                "email": "john@example.com"
+            }
+        }
+        result = flatten_json_record(record)
+
+        assert result == {
+            "id": 1,
+            "user__name": "John",
+            "user__email": "john@example.com"
+        }
+
+    def test_flatten_json_record_deeply_nested(self):
+        # Test deeply nested structures (3+ levels)
+        record = {
+            "id": 1,
+            "address": {
+                "street": "123 Main",
+                "city": "NYC",
+                "geo": {
+                    "lat": 40.7,
+                    "lon": -74.0
+                }
+            }
+        }
+        result = flatten_json_record(record)
+
+        assert result == {
+            "id": 1,
+            "address__street": "123 Main",
+            "address__city": "NYC",
+            "address__geo__lat": 40.7,
+            "address__geo__lon": -74.0
+        }
+
+    def test_flatten_json_record_arrays(self):
+        # Test array indexing
+        record = {
+            "id": 1,
+            "tags": ["admin", "user", "premium"]
+        }
+        result = flatten_json_record(record)
+
+        assert result == {
+            "id": 1,
+            "tags_0": "admin",
+            "tags_1": "user",
+            "tags_2": "premium"
+        }
+
+    def test_flatten_json_record_mixed(self):
+        # Test mixed nested objects and arrays
+        record = {
+            "id": 1,
+            "user": {"name": "Alice"},
+            "tags": ["a", "b"]
+        }
+        result = flatten_json_record(record)
+
+        assert result == {
+            "id": 1,
+            "user__name": "Alice",
+            "tags_0": "a",
+            "tags_1": "b"
+        }
+
+    def test_discover_all_fields(self, test_assets_dir):
+        # Test field discovery across multiple records
+        jsonl_file = test_assets_dir / "test_mixed_schema.jsonl"
+        with open(jsonl_file, 'rb') as f:
+            jsonl_data = f.read()
+
+        fields = discover_all_fields(jsonl_data)
+
+        # Should find all unique fields across all records
+        assert "id" in fields
+        assert "name" in fields
+        assert "email" in fields
+        assert "phone" in fields
+        assert "age" in fields
+        assert "city" in fields
+
+    def test_convert_jsonl_to_sqlite_success(self, test_db, test_assets_dir):
+        # Test basic JSONL file with nested objects
+        jsonl_file = test_assets_dir / "test_events.jsonl"
+        with open(jsonl_file, 'rb') as f:
+            jsonl_data = f.read()
+
+        table_name = "events"
+        result = convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        # Verify return structure
+        assert result['table_name'] == table_name
+        assert 'schema' in result
+        assert 'row_count' in result
+        assert 'sample_data' in result
+
+        # Verify row count
+        assert result['row_count'] == 4
+
+        # Verify nested fields are flattened
+        assert 'user__id' in result['schema']
+        assert 'user__name' in result['schema']
+
+        # Verify sample data contains flattened fields
+        sample = result['sample_data'][0]
+        assert 'user__id' in sample
+        assert 'user__name' in sample
+
+    def test_convert_jsonl_to_sqlite_with_arrays(self, test_db, test_assets_dir):
+        # Test JSONL with arrays that get indexed
+        jsonl_file = test_assets_dir / "test_users_nested.jsonl"
+        with open(jsonl_file, 'rb') as f:
+            jsonl_data = f.read()
+
+        table_name = "users_nested"
+        result = convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        # Verify array elements are indexed
+        schema_keys = list(result['schema'].keys())
+
+        # Check for indexed tags (tags_0, tags_1, etc.)
+        tag_columns = [k for k in schema_keys if k.startswith('tags_')]
+        assert len(tag_columns) > 0
+
+        # Verify deeply nested geo fields
+        assert any('geo__lat' in k for k in schema_keys)
+        assert any('geo__lon' in k for k in schema_keys)
+
+    def test_convert_jsonl_to_sqlite_mixed_schema(self, test_db, test_assets_dir):
+        # Test records with different fields
+        jsonl_file = test_assets_dir / "test_mixed_schema.jsonl"
+        with open(jsonl_file, 'rb') as f:
+            jsonl_data = f.read()
+
+        table_name = "mixed_schema"
+        result = convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        # All fields should be present in schema
+        schema_keys = list(result['schema'].keys())
+        assert 'id' in schema_keys
+        assert 'name' in schema_keys
+        assert 'email' in schema_keys
+        assert 'phone' in schema_keys
+        assert 'age' in schema_keys
+        assert 'city' in schema_keys
+
+        # Verify row count matches all records
+        assert result['row_count'] == 3
+
+    def test_convert_jsonl_to_sqlite_deeply_nested(self, test_db, test_assets_dir):
+        # Test 3+ levels of nesting
+        jsonl_file = test_assets_dir / "test_users_nested.jsonl"
+        with open(jsonl_file, 'rb') as f:
+            jsonl_data = f.read()
+
+        table_name = "deep_nested"
+        result = convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        # Verify deeply nested fields exist
+        schema_keys = list(result['schema'].keys())
+        assert any('address__geo__lat' in k for k in schema_keys)
+        assert any('address__geo__lon' in k for k in schema_keys)
+
+    def test_convert_jsonl_to_sqlite_empty_file(self, test_db, test_assets_dir):
+        # Test empty JSONL file handling
+        jsonl_file = test_assets_dir / "test_empty.jsonl"
+        with open(jsonl_file, 'rb') as f:
+            jsonl_data = f.read()
+
+        table_name = "empty_table"
+
+        with pytest.raises(ValueError) as exc_info:
+            convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        assert "JSONL file is empty" in str(exc_info.value)
+
+    def test_convert_jsonl_to_sqlite_invalid_json(self, test_db, test_assets_dir):
+        # Test malformed JSON on a line
+        jsonl_file = test_assets_dir / "test_invalid.jsonl"
+        with open(jsonl_file, 'rb') as f:
+            jsonl_data = f.read()
+
+        table_name = "invalid_table"
+
+        # Should raise ValueError for invalid JSON
+        with pytest.raises(ValueError) as exc_info:
+            convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        assert "Invalid JSON on line" in str(exc_info.value)
+
+    def test_convert_jsonl_to_sqlite_column_cleaning(self, test_db):
+        # Test special characters in field names are cleaned
+        jsonl_data = b'{"User-Name": "John", "Email Address": "john@test.com", "Age!": 30}\n'
+        table_name = "test_cleaning"
+
+        result = convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        # Verify column names are cleaned
+        schema_keys = list(result['schema'].keys())
+        assert 'user_name' in schema_keys
+        assert 'email_address' in schema_keys
+        assert 'age_' in schema_keys

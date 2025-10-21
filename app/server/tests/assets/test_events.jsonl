@@ -1,0 +1,4 @@
+{"event": "login", "user": {"id": 1, "name": "John"}, "timestamp": "2024-01-01T10:00:00Z"}
+{"event": "logout", "user": {"id": 1, "name": "John", "email": "john@example.com"}, "timestamp": "2024-01-01T11:00:00Z"}
+{"event": "purchase", "user": {"id": 2, "name": "Jane"}, "amount": 99.99, "timestamp": "2024-01-01T12:00:00Z"}
+{"event": "view", "user": {"id": 3}, "page": "/home", "timestamp": "2024-01-01T13:00:00Z"}
